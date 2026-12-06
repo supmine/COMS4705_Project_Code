@@ -182,6 +182,45 @@ def level_counts(rows):
     return dict(sorted(counts.items()))
 
 
+def math_train_stream(n, offset=0, levels=MATH_LEVELS, seed=SEED, keep_qids=None):
+    """First n MATH training records in a deterministic shuffled order (balanced across subjects
+    and levels), cycling into new epochs if n exceeds the training set."""
+    import random
+
+    base = math_records("train", levels=levels, seed=seed)
+    rng = random.Random(seed)
+    order = list(range(len(base)))
+    rng.shuffle(order)
+    base = [base[i] for i in order]
+    if keep_qids is not None:
+        keep = set(keep_qids)
+        base = [r for r in base if r["qid"] in keep]
+    if not base:
+        raise ValueError("empty MATH training set")
+    out = []
+    for pos in range(offset, offset + n):
+        r = dict(base[pos % len(base)])
+        r["pos"], r["epoch"] = pos, pos // len(base)
+        out.append(r)
+    return out
+
+
+def get_records(dataset, split, levels=MATH_LEVELS):
+    if dataset == "gsm8k":
+        return records(split)
+    if dataset == "math":
+        return math_records(split, levels=levels)
+    raise ValueError(f"unknown dataset {dataset!r}")
+
+
+def get_train_stream(dataset, n, offset=0, levels=MATH_LEVELS, keep_qids=None):
+    if dataset == "gsm8k":
+        return train_stream(n, offset=offset, keep_qids=keep_qids)
+    if dataset == "math":
+        return math_train_stream(n, offset=offset, levels=levels, keep_qids=keep_qids)
+    raise ValueError(f"unknown dataset {dataset!r}")
+
+
 if __name__ == "__main__":
     # python -m common.data  -> MATH problems per level in dev and test
     for split in ("dev", "test"):

@@ -40,24 +40,30 @@ class Rollout:
 
 # ---------------------------------------------------------------- rewards and advantages
 
-def turn_reward(turn, gold, require_boxed):
+def turn_reward(turn, gold, require_boxed, dataset="gsm8k"):
     """1 if the turn's answer is correct, 0 otherwise; 0 if truncated by max tokens."""
-    g = grade(turn.text, gold, allowed_methods={"boxed"} if require_boxed else None)
+    g = grade(turn.text, gold, allowed_methods={"boxed"} if require_boxed else None, dataset=dataset)
     turn.pred, turn.method, turn.correct = g["pred"], g["method"], g["correct"]
     return float(g["correct"] and turn.finish_reason != "length")
 
 
-def assign_rewards(groups, reward_mode="team", require_boxed=True):
+def assign_rewards(groups, reward_mode="team", require_boxed=True, dataset="gsm8k"):
     """team: every turn of a joint rollout gets the final answer's reward.
-    per_agent: solver turns get their own answer's reward; reviser turns the final one."""
-    if reward_mode not in ("team", "per_agent"):
+    per_agent: solver turns get their own answer's reward; reviser turns the final one.
+    shaped: solver turns get 0.5 * own + 0.5 * final; reviser turns get final."""
+    if reward_mode not in ("team", "per_agent", "shaped"):
         raise ValueError(f"unknown reward_mode {reward_mode!r}")
     for group in groups:
         for ro in group:
-            own = [turn_reward(t, ro.problem["gold"], require_boxed) for t in ro.turns]
+            own = [turn_reward(t, ro.problem["gold"], require_boxed, dataset=dataset) for t in ro.turns]
             ro.reward = own[-1]
             for t, r in zip(ro.turns, own):
-                t.reward = r if (reward_mode == "per_agent" and t.role == "solver") else ro.reward
+                if reward_mode == "per_agent" and t.role == "solver":
+                    t.reward = r
+                elif reward_mode == "shaped" and t.role == "solver":
+                    t.reward = 0.5 * r + 0.5 * ro.reward
+                else:
+                    t.reward = ro.reward
 
 
 def compute_advantages(groups):
@@ -215,6 +221,8 @@ def step_stats(groups):
         "reward_mean": mean,
         "reward_std": math.sqrt(sum((r - mean) ** 2 for r in rewards) / len(rewards)),
         "frac_zero_std_groups": sum(len({ro.reward for ro in g}) == 1 for g in groups) / len(groups),
+        "frac_all_correct_groups": sum(all(ro.reward == 1.0 for ro in g) for g in groups) / len(groups),
+        "frac_all_wrong_groups": sum(all(ro.reward == 0.0 for ro in g) for g in groups) / len(groups),
         "frac_truncated": sum(t.finish_reason == "length" for t in turns) / len(turns),
         "frac_boxed": sum(t.method == "boxed" for t in turns) / len(turns),
     }

@@ -41,13 +41,15 @@ from dataclasses import asdict
 import yaml
 
 from common.cost import Cost, Timer
-from common.data import records, train_stream
+from common.data import get_records, get_train_stream
 from train.grpo import assign_rewards, compute_advantages, make_optimizer, step_stats, train_step
 from train.rollout import VLLMEngine, evaluate_dev, rollout_multi, rollout_single
 
 DEFAULTS = {
     "run_name": None,
     "mode": "single",                 # single | multi
+    "dataset": "gsm8k",               # gsm8k | math
+    "levels": [3, 4, 5],              # MATH levels (ignored for gsm8k)
     "model": "Qwen/Qwen2.5-1.5B-Instruct",
     "dtype": "bfloat16",
     "seed": 0,
@@ -56,7 +58,7 @@ DEFAULTS = {
     "group_size": 8,                  # G
     "n_rounds": 1,                    # multi: solver -> reviser rounds
     "shared_adapter": False,          # multi ablation: reviser uses the solver adapter
-    "reward_mode": "team",            # team | per_agent
+    "reward_mode": "team",            # team | per_agent | shaped
     "reward_require_boxed": True,
     "beta": 0.0,                      # KL (k3) coefficient against the base model
     "loss_agg": "token_mean",
@@ -78,7 +80,9 @@ DEFAULTS = {
     "max_model_len": 4096,
     "eval_every": 25,
     "eval_dev_size": 200,
+    "eval_max_tokens": None,          # defaults to MAX_TOKENS[dataset]
     "save_every": 50,
+    "save_best": True,
     "output_dir": "runs",
 }
 
@@ -286,10 +290,11 @@ def main(argv=None):
         return SamplingParams(n=n, temperature=cfg["temperature"], top_p=cfg["top_p"],
                               max_tokens=cfg["max_new_tokens"], seed=cfg["seed"] * 1_000_003 + step)
 
-    dev = records("dev")[:cfg["eval_dev_size"]]
+    dev = get_records(cfg["dataset"], "dev", tuple(cfg["levels"]))[:cfg["eval_dev_size"]]
     cost = Cost()                             # cumulative TRAINING cost (eval not included)
     log_path = os.path.join(run_dir, "train_log.jsonl")
     open(log_path, "w").close()
+    best_dev = {"acc": -1.0, "step": -1}
 
     def log(record):
         with open(log_path, "a") as f:
@@ -299,10 +304,18 @@ def main(argv=None):
     def dev_eval(step):
         model.eval()
         rows, eval_cost = evaluate_dev(engine, dev, cfg["mode"], cfg["n_rounds"],
-                                       run_id=f"{cfg['run_name']}_dev_step{step}")
+                                       run_id=f"{cfg['run_name']}_dev_step{step}",
+                                       dataset=cfg["dataset"],
+                                       max_tokens=cfg["eval_max_tokens"])
         model.train()
         write_dev_eval(run_dir, step, rows)
-        return {"dev_acc": sum(r["final_correct"] for r in rows) / len(rows), "dev_n": len(rows),
+        acc = sum(r["final_correct"] for r in rows) / len(rows)
+        if cfg["save_best"] and acc > best_dev["acc"]:
+            best_dev["acc"], best_dev["step"] = acc, step
+            save_adapters(model, names, os.path.join(run_dir, "checkpoints", "best"))
+            with open(os.path.join(run_dir, "best_dev.json"), "w") as f:
+                json.dump(best_dev, f, indent=2)
+        return {"dev_acc": acc, "dev_n": len(rows),
                 "dev_at_gen_tokens": cost.gen_tokens, "dev_eval_gen_tokens": eval_cost.gen_tokens}
 
     sync(0)
@@ -314,7 +327,9 @@ def main(argv=None):
         if torch.cuda.is_available():
             torch.cuda.reset_peak_memory_stats()
         t_step, before = time.perf_counter(), asdict(cost)
-        problems = train_stream(cfg["batch_problems"], offset=(step - 1) * cfg["batch_problems"])
+        problems = get_train_stream(cfg["dataset"], cfg["batch_problems"],
+                                    offset=(step - 1) * cfg["batch_problems"],
+                                    levels=tuple(cfg["levels"]))
         with Timer(cost, "gen_seconds"):
             if cfg["mode"] == "single":
                 groups = rollout_single(engine, problems, cfg["group_size"],
@@ -322,7 +337,8 @@ def main(argv=None):
             else:
                 groups = rollout_multi(engine, problems, cfg["group_size"],
                                        lambda n: make_params(n, step), cost, cfg["n_rounds"])
-        assign_rewards(groups, cfg["reward_mode"], cfg["reward_require_boxed"])
+        assign_rewards(groups, cfg["reward_mode"], cfg["reward_require_boxed"],
+                       dataset=cfg["dataset"])
         compute_advantages(groups)
         turns = [t for g in groups for ro in g for t in ro.turns]
         with Timer(cost, "bwd_seconds"):

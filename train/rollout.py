@@ -25,6 +25,7 @@ class VLLMEngine:
         from vllm import LLM
 
         self.tok = tokenizer
+        self.max_model_len = cfg["max_model_len"]
         self.llm = LLM(model=cfg["model"], dtype=cfg["dtype"], seed=cfg["seed"],
                        enable_lora=True, max_lora_rank=cfg["lora"]["r"], max_loras=2,
                        gpu_memory_utilization=cfg["gpu_memory_utilization"],
@@ -47,7 +48,17 @@ class VLLMEngine:
         return render(self.tok, messages)
 
     def generate(self, messages_list, params, role="solver"):
-        return self.llm.generate([self.prompt(m) for m in messages_list], params,
+        prompts = [self.prompt(m) for m in messages_list]
+        max_prompt = self.max_model_len - getattr(params, "max_tokens", 1024) - 16
+        if max_prompt > 128:
+            safe_prompts = []
+            for p in prompts:
+                ids = self.tok.encode(p, add_special_tokens=False)
+                if len(ids) > max_prompt:
+                    p = self.tok.decode(ids[:max_prompt], skip_special_tokens=False)
+                safe_prompts.append(p)
+            prompts = safe_prompts
+        return self.llm.generate(prompts, params,
                                  lora_request=self.loras.get(role), use_tqdm=False)
 
     def runner(self, role="solver"):
@@ -86,15 +97,17 @@ def rollout_multi(engine, problems, G, make_params, cost, n_rounds=1):
 
 # ---------------------------------------------------------------- dev evaluation
 
-def evaluate_dev(engine, problems, mode, n_rounds=1, run_id="train_dev_eval", dataset="gsm8k"):
+def evaluate_dev(engine, problems, mode, n_rounds=1, run_id="train_dev_eval", dataset="gsm8k",
+                 max_tokens=None):
     """Greedy dev evaluation of the adapters currently loaded in `engine`.
     single: eval/run_eval.py's baseline 3 pipeline. multi: solver -> reviser with the trained
     adapters (run_eval supports one adapter for both steps, so the turns are built here with
     run_eval.make_turn and the same greedy settings). Returns (rows, eval Cost)."""
     from eval import run_eval
 
+    mt = max_tokens if max_tokens is not None else run_eval.MAX_TOKENS[dataset]
     args = SimpleNamespace(baseline=3 if mode == "single" else 4, run_id=run_id, dataset=dataset,
-                           max_tokens=run_eval.MAX_TOKENS[dataset])
+                           max_tokens=mt)
     if mode == "single":
         return run_eval.run(args, problems, engine.runner("solver"))
 
@@ -107,7 +120,9 @@ def evaluate_dev(engine, problems, mode, n_rounds=1, run_id="train_dev_eval", da
     cost = Cost()
     questions = [p["question"] for p in problems]
     rows = [{"run_id": run_id, "system": "multi_agent_grpo", "dataset": dataset, "qid": p["qid"],
-             "gold": normalize(p["gold"]), "turns": []} for p in problems]
+             "level": p.get("level"), "subject": p.get("subject"),
+             "gold": normalize(p["gold"]) if dataset == "gsm8k" else p["gold"],
+             "turns": []} for p in problems]
     prev = None
     for i, role in enumerate(["solver", "reviser"] * n_rounds):
         msgs = ([solver_messages(q) for q in questions] if i == 0
