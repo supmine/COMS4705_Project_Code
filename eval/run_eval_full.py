@@ -102,11 +102,13 @@ class MultiAdapterRunner:
         from transformers import AutoTokenizer
         from vllm import LLM
         from vllm.lora.request import LoRARequest
+        from common.vllm_compat import extra_llm_kwargs
 
         self.tok = AutoTokenizer.from_pretrained(model_name)
         self.max_model_len = max_model_len
         use_lora = bool(solver_adapter or reviser_adapter)
         kw = dict(enable_lora=True, max_lora_rank=max_lora_rank, max_loras=2) if use_lora else {}
+        kw.update(extra_llm_kwargs())
         self.llm = LLM(
             model=model_name,
             seed=seed,

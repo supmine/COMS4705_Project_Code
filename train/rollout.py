@@ -23,13 +23,15 @@ class VLLMEngine:
 
     def __init__(self, cfg, tokenizer):
         from vllm import LLM
+        from common.vllm_compat import extra_llm_kwargs
 
         self.tok = tokenizer
         self.max_model_len = cfg["max_model_len"]
         self.llm = LLM(model=cfg["model"], dtype=cfg["dtype"], seed=cfg["seed"],
                        enable_lora=True, max_lora_rank=cfg["lora"]["r"], max_loras=2,
                        gpu_memory_utilization=cfg["gpu_memory_utilization"],
-                       max_model_len=cfg["max_model_len"], enable_prefix_caching=True)
+                       max_model_len=cfg["max_model_len"], enable_prefix_caching=True,
+                       **extra_llm_kwargs())
         self.loras = {}
         self._next_id = 1
 

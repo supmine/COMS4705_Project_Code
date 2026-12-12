@@ -40,6 +40,11 @@ def main():
         ("GSM8K B1 vs S2", "b1_gsm8k_test", "s2_gsm8k_test"),
         ("GSM8K S2 vs M1", "s2_gsm8k_test", "m1_gsm8k_test"),
         ("3B MATH B1 vs B2", "b1_math3b_test", "b2_math3b_test"),
+        ("3B MATH B1 vs S2(60)", "b1_math3b_test", "s2_math3b_step60_test"),
+        ("3B MATH B2 vs M1(60)", "b2_math3b_test", "m1_math3b_test"),
+        ("3B MATH S2(60) vs M1(60)", "s2_math3b_step60_test", "m1_math3b_test"),
+        ("3B MATH S2-selfrev vs M1", "s2_math3b_step60_test_selfrev", "m1_math3b_test"),
+        ("3B MATH S2 vs S2-selfrev", "s2_math3b_step60_test", "s2_math3b_step60_test_selfrev"),
     ]
     for label, a_id, b_id in pairs:
         pa, pb = os.path.join(OUT, a_id), os.path.join(OUT, b_id)
@@ -63,6 +68,8 @@ def main():
         ("GSM8K S2 SC@8 vs M1 SC@4 (~2.4k tok)", "m1_gsm8k_test_sc4", 4, "s2_gsm8k_test_sc8", 8),
         ("3B MATH Frozen SC@4 vs B2 SC@2 (~2.6k tok)", "b2_math3b_test_sc4", 2, "b1_math3b_test_sc8", 4),
         ("3B MATH Frozen SC@8 vs B2 SC@4 (~5.2k tok)", "b2_math3b_test_sc4", 4, "b1_math3b_test_sc8", 8),
+        ("3B MATH S2(60) SC@4 vs M1(60) SC@2 (~2.5k)", "m1_math3b_test_sc4", 2, "s2_math3b_step60_test_sc8", 4),
+        ("3B MATH S2(60) SC@8 vs M1(60) SC@4 (~5.1k)", "m1_math3b_test_sc4", 4, "s2_math3b_step60_test_sc8", 8),
     ]
     for label, a_id, ka, b_id, kb in sc_pairs:
         if not (os.path.exists(os.path.join(OUT, a_id, "sc_summary.json")) and os.path.exists(os.path.join(OUT, b_id, "sc_summary.json"))):
